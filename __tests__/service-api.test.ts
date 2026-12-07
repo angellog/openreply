@@ -289,7 +289,7 @@ describe("service API auth", () => {
       });
 
     const serviceRoutes = walk(path.join(root, "app/api/service"));
-    expect(serviceRoutes.length).toBe(3);
+    expect(serviceRoutes.length).toBe(7);
     for (const file of serviceRoutes) {
       const source = readFileSync(file, "utf8");
       expect(source, file).toContain("authenticateServiceRequest");

@@ -772,3 +772,74 @@ export async function debugToken(inputToken: string, accessToken: string) {
   const response = await fetch(url.toString());
   return handleResponse(response);
 }
+
+// ─── KickShot Command Center (2026-12-07) ───────────────────────────────────
+
+/**
+ * The username behind an Instagram-scoped id, as the account sees it. The
+ * messages webhook carries only the IGSID; the inbox shows names. Null when
+ * Meta won't say (the user blocked the account, or the window rules).
+ */
+export async function getMessagingUserProfile(
+  accessToken: string,
+  igsid: string
+): Promise<{ username: string | null; name: string | null } | null> {
+  const url = new URL(`${instagramGraphBase()}/${encodeURIComponent(igsid)}`);
+  url.searchParams.set("fields", "username,name");
+  try {
+    const response = await fetch(url.toString(), {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(8000),
+    });
+    const data = await handleResponse<{ username?: string; name?: string }>(response);
+    return { username: data.username ?? null, name: data.name ?? null };
+  } catch {
+    return null;
+  }
+}
+
+export interface AccountTotals {
+  reach: number | null;
+  profileViews: number | null;
+  accountsEngaged: number | null;
+  totalInteractions: number | null;
+}
+
+/**
+ * Account-level totals over the last `days` (≤ 30): reach, profile views,
+ * accounts engaged, total interactions. Needs instagram_business_manage_insights.
+ * Each metric is optional — Instagram omits some for small or new accounts — so
+ * a missing one is null, and any failure is all-null rather than an error.
+ */
+export async function getAccountTotals(
+  accessToken: string,
+  instagramAccountId: string,
+  days = 7
+): Promise<AccountTotals> {
+  const span = Math.min(Math.max(days, 1), 30);
+  const until = Math.floor(Date.now() / 1000);
+  const since = until - span * 86_400;
+  const empty: AccountTotals = { reach: null, profileViews: null, accountsEngaged: null, totalInteractions: null };
+  const url = new URL(`${instagramGraphBase()}/${instagramAccountId}/insights`);
+  url.searchParams.set("metric", "reach,profile_views,accounts_engaged,total_interactions");
+  url.searchParams.set("period", "day");
+  url.searchParams.set("metric_type", "total_value");
+  url.searchParams.set("since", String(since));
+  url.searchParams.set("until", String(until));
+  try {
+    const response = await fetch(url.toString(), {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(10_000),
+    });
+    const data = await handleResponse<{ data: Array<{ name: string; total_value?: { value?: number } }> }>(response);
+    const pick = (n: string) => data.data.find((d) => d.name === n)?.total_value?.value ?? null;
+    return {
+      reach: pick("reach"),
+      profileViews: pick("profile_views"),
+      accountsEngaged: pick("accounts_engaged"),
+      totalInteractions: pick("total_interactions"),
+    };
+  } catch {
+    return empty;
+  }
+}

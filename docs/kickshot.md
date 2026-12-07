@@ -476,3 +476,46 @@ Nothing here is live until you approve these steps. In order:
 | Sign-in-code guard | `lib/safety/sign-in-codes.ts` |
 | Tests (mocked) | `__tests__/service-api.test.ts` |
 | Tests (real Postgres) | `__tests__/service-api.db.test.ts` — set `SERVICE_API_TEST_DATABASE_URL` to a local `*_test` database |
+
+---
+
+## The Command Center (2026-12-07)
+
+KickShot's ⌘ Command page runs FeetBit's sales desk over every page: one inbox, the away messages, the
+numbers. Four more routes, same token, same workspace, same 401/429/503 rules.
+
+| Route | What it does |
+|---|---|
+| `GET /inbox?since=ISO&limit=400&names=1` | `{ items, whatsapp, since }`. `items`: every DM and comment on the workspace's accounts (`{ id, account, kind: DM\|COMMENT, direction: INBOUND\|OUTBOUND, externalId, contact: { id, username }, text, mediaId, hasAttachment, at }`), newest first, default last 14 days. Up to 25 unknown DM names are looked up per call and kept. `whatsapp`: chats on the OpenWA number(s) with their last 6 messages. |
+| `POST /inbox/reply` | `{ instagramUsername, contactId, text }` → `201 { messageId, sentAt }`. Only to someone whose last DM to that page is under 24 h old (Meta's window). `422 NO_CONVERSATION` / `WINDOW_CLOSED`, `502 META_REJECTED` (Meta's words), `400 INVALID_INPUT`. |
+| `GET /auto-replies` | `{ accounts: [{ instagramUsername, relayedToAgent, rule: { isActive, message, cooldownHours, skipWhenRelayed, updatedAt, updatedBy } \| null, sent7d }] }` |
+| `PUT /auto-replies` | `{ instagramUsername, isActive, message (≤ 1000), cooldownHours = 24, skipWhenRelayed = true, updatedBy? }` → `{ account }`. `422 UNKNOWN_ACCOUNT`. |
+| `GET /insights?days=7` | `{ days, since, pages: [{ instagramUsername, connected, problem, followers, followersDelta, reach, profileViews, accountsEngaged, totalInteractions, posts, likes, comments, recent[6], dmsIn, dmsOut, commentsIn, campaignDms, linkClicks, whatsappLeads, awayReplies }] }`. Live numbers come from Meta with the page's token; anything Meta won't give is `null`. |
+
+### Where the inbox comes from
+
+The webhook (`app/api/webhook/route.ts`) stores every DM, every comment by someone else, and the page's own DM
+echoes (so a thread answered from the phone shows as answered) in `InboxItem`, after the response and never
+failing the delivery (`lib/inbox/record.ts`). A redelivered webhook is a no-op (unique on account + Meta id).
+Only events from now on are stored; there is no backfill of older DMs.
+
+### The away message
+
+`AutoReplyRule`, one per account, **off until switched on** (`lib/autoreply/away.ts`). The worker's DM step
+(`processMessage`) runs it after the keyword campaigns. It sends when: the rule is on; no keyword campaign
+answered that message; the account isn't relayed to the AI agent (the agent answers those) unless
+`skipWhenRelayed` is off; and this person hasn't had it within `cooldownHours`. It claims the message in
+`AutoReplyLog` (unique on rule + message id) before sending, so a duplicated job never sends twice. A failed send is
+logged `FAILED` and not retried.
+
+WhatsApp stays read-only in the API: the OpenWA number is back-office and never messages a customer.
+
+| Piece | File |
+|---|---|
+| Routes | `app/api/service/v1/inbox`, `…/inbox/reply`, `…/auto-replies`, `…/insights` |
+| Inbox, reply, rules, insights | `lib/service/command.ts` |
+| Recording | `lib/inbox/record.ts` |
+| Away message | `lib/autoreply/away.ts` (called from `lib/queue/dm-worker.ts`) |
+| Meta calls | `getMessagingUserProfile`, `getAccountTotals` in `lib/meta/client.ts` |
+| Tables | `InboxItem`, `AutoReplyRule`, `AutoReplyLog` — migration `20261207120000_command_center` |
+| Tests | `__tests__/command-center.test.ts` (mocked), `__tests__/command-center.db.test.ts` (real Postgres) |

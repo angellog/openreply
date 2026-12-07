@@ -15,6 +15,7 @@ const {
   mockQueueAdd,
   mockReserveWorkspaceDMSend,
   mockReleaseWorkspaceDMReservation,
+  mockProcessAway,
 } = vi.hoisted(() => ({
   mockPrisma: {
     automation: {
@@ -48,6 +49,7 @@ const {
   mockQueueAdd: vi.fn(),
   mockReserveWorkspaceDMSend: vi.fn(),
   mockReleaseWorkspaceDMReservation: vi.fn(),
+  mockProcessAway: vi.fn(),
 }));
 
 vi.mock("@/lib/db/client", () => ({
@@ -103,6 +105,10 @@ vi.mock("@/lib/billing/usage", () => ({
 
 vi.mock("@/lib/ops/worker-health", () => ({
   recordWorkerAlert: vi.fn(),
+}));
+
+vi.mock("@/lib/autoreply/away", () => ({
+  processAwayMessage: mockProcessAway,
 }));
 
 vi.mock("@/lib/queue/client", () => ({
@@ -986,6 +992,24 @@ describe("DM Worker — DM keyword trigger", () => {
 
     expect(mockSendDirectMessage).not.toHaveBeenCalled();
     expect(mockSendDirectMessageWithLinkButton).not.toHaveBeenCalled();
+  });
+
+  it("hands an unanswered DM to the away message, and tells it when a campaign answered", async () => {
+    const processor = getProcessor();
+    mockMatchKeywords.mockReturnValue({ matched: false, matchedKeyword: null });
+    await processor(createMockMessageJob({ messageText: "hello there" }));
+    expect(mockProcessAway).toHaveBeenLastCalledWith({
+      instagramAccountId: "ig_456",
+      messageId: "mid_abc",
+      senderId: "commenter_999",
+      campaignAnswered: false,
+    });
+
+    mockMatchKeywords.mockReturnValue({ matched: true, matchedKeyword: "LINK" });
+    await processor(createMockMessageJob({ messageId: "mid_def" }));
+    expect(mockProcessAway).toHaveBeenLastCalledWith(
+      expect.objectContaining({ messageId: "mid_def", campaignAnswered: true })
+    );
   });
 
   it("should log the reply against the inbound message id for dedup", async () => {

@@ -11,6 +11,7 @@ import {
 import { MESSAGE_JOB_NAME, POSTBACK_JOB_NAME } from "@/lib/queue/client";
 import { Prisma } from "@/app/generated/prisma/client";
 import { relayToAgent } from "@/lib/agent-relay";
+import { recordInboxItems } from "@/lib/inbox/record";
 
 const OPENING_DM_READ_FALLBACK_DELAY_MS = 5 * 60 * 1000;
 
@@ -78,6 +79,25 @@ export async function POST(request: NextRequest) {
           .then(() => undefined)
           .catch(() => undefined),
     })
+  );
+
+  // Keep every DM and comment for KickShot's shared inbox (lib/inbox/record.ts).
+  // After the response, and never allowed to fail the delivery.
+  after(() =>
+    recordInboxItems(payload)
+      .then(() => undefined)
+      .catch((error: unknown) =>
+        prisma.operationalEvent
+          .create({
+            data: {
+              source: "SYSTEM",
+              level: "WARNING",
+              message: `Inbox recording failed: ${error instanceof Error ? error.message : String(error)}`.slice(0, 500),
+            },
+          })
+          .then(() => undefined)
+          .catch(() => undefined)
+      )
   );
 
   const webhookEvent = await prisma.webhookEvent.create({

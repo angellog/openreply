@@ -97,6 +97,8 @@ model Workspace {
   resources         Resource[]
   resourceLeads     ResourceLead[]
   outreachEvents    OutreachEvent[]
+  inboxItems        InboxItem[]
+  autoReplyRules    AutoReplyRule[]
 
   @@index([ownerId])
 }
@@ -155,6 +157,8 @@ model InstagramAccount {
   linkClicks        LinkClick[]
   followerSnapshots FollowerSnapshot[]
   whatsappLeads     WhatsAppLead[]
+  inboxItems        InboxItem[]
+  autoReplyRule     AutoReplyRule?
 
   @@index([workspaceId])
 }
@@ -882,4 +886,92 @@ enum OutreachEventType {
   WHATSAPP_MESSAGE_IN
   /// Someone took a resource from the hub.
   RESOURCE_CLAIMED
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// KickShot Command Center (2026-12-07)
+//
+// FeetBit's KickShot Studio runs one inbox over every page. Meta only pushes
+// DMs and comments once, to this webhook, so they are kept here as they arrive
+// (and the account's own DM echoes, so the inbox knows what a person already
+// answered from the phone). The service API serves them to KickShot.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// One DM or comment on a connected account. The webhook writes it; a redelivery
+/// is a no-op (unique on account + Meta's id).
+model InboxItem {
+  id                 String         @id @default(cuid())
+  workspaceId        String
+  instagramAccountId String
+  kind               InboxKind
+  direction          InboxDirection
+  /// Meta's message id (mid) or comment id.
+  externalId         String
+  /// The other person's Instagram-scoped id (for an echo: the recipient).
+  contactId          String
+  contactUsername    String?
+  text               String
+  /// Comments: the media commented on.
+  mediaId            String?
+  hasAttachment      Boolean        @default(false)
+  occurredAt         DateTime       @default(now())
+  createdAt          DateTime       @default(now())
+
+  workspace        Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  instagramAccount InstagramAccount @relation(fields: [instagramAccountId], references: [id], onDelete: Cascade)
+
+  @@unique([instagramAccountId, externalId])
+  @@index([workspaceId, occurredAt])
+  @@index([instagramAccountId, contactId])
+}
+
+enum InboxKind {
+  DM
+  COMMENT
+}
+
+enum InboxDirection {
+  INBOUND
+  OUTBOUND
+}
+
+/// The account's away message: any DM that no campaign answered gets this,
+/// at most once per person per cooldown. Off until someone turns it on.
+model AutoReplyRule {
+  id                 String   @id @default(cuid())
+  workspaceId        String
+  instagramAccountId String   @unique
+  isActive           Boolean  @default(false)
+  message            String
+  cooldownHours      Int      @default(24)
+  /// When this account's events are relayed to the AI agent, the agent answers;
+  /// the away message stays quiet unless this is turned off.
+  skipWhenRelayed    Boolean  @default(true)
+  updatedBy          String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  workspace        Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  instagramAccount InstagramAccount @relation(fields: [instagramAccountId], references: [id], onDelete: Cascade)
+  logs             AutoReplyLog[]
+
+  @@index([workspaceId])
+}
+
+/// One away-message decision per inbound DM (unique), so a retried job never sends twice.
+model AutoReplyLog {
+  id        String   @id @default(cuid())
+  ruleId    String
+  contactId String
+  /// The inbound message id that triggered it.
+  messageId String
+  /// SENT | FAILED | SKIPPED_COOLDOWN
+  status    String
+  error     String?
+  createdAt DateTime @default(now())
+
+  rule AutoReplyRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+
+  @@unique([ruleId, messageId])
+  @@index([ruleId, contactId, createdAt])
 }

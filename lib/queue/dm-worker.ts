@@ -34,6 +34,7 @@ import {
   reserveWorkspaceDMSend,
 } from "@/lib/billing/usage";
 import { recordWorkerAlert } from "@/lib/ops/worker-health";
+import { processAwayMessage } from "@/lib/autoreply/away";
 import {
   buildTrackedUrl,
   renderMessageWithTracking,
@@ -972,6 +973,9 @@ async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
   });
 
   const dedupeId = `dm:${messageId}`;
+  // Whether a keyword campaign took this message; if none did, the account's
+  // away message may answer it (lib/autoreply/away.ts).
+  let campaignAnswered = false;
 
   for (const automation of automations) {
     const matchResult = automation.matchAnyWord
@@ -983,6 +987,7 @@ async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
         );
 
     if (!matchResult.matched) continue;
+    campaignAnswered = true;
 
     const existingLog = await prisma.dmLog.findUnique({
       where: {
@@ -1192,6 +1197,8 @@ async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
       throw error;
     }
   }
+
+  await processAwayMessage({ instagramAccountId, messageId, senderId, campaignAnswered });
 }
 
 async function processJob(job: Job<DmQueueJob>): Promise<void> {
